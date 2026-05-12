@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+    <meta charset="UTF-8">
+    <title>جنگنده قضایی - تیراندازی فضایی</title>
+    <style>
+        body {
+            margin: 0;
+            background: radial-gradient(circle, #0a0f1e, #010008);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Courier New', monospace;
+            color: #0ff;
+        }
+        canvas {
+            border: 3px solid #0ff;
+            box-shadow: 0 0 20px rgba(0,255,255,0.4);
+            cursor: none;
+        }
+        #info {
+            position: absolute;
+            top: 15px;
+            left: 20px;
+            background: rgba(0,0,0,0.75);
+            padding: 8px 20px;
+            border-radius: 20px;
+            font-weight: bold;
+            z-index: 10;
+        }
+        #controls {
+            position: absolute;
+            bottom: 15px;
+            left: 0;
+            right: 0;
+            text-align: center;
+            background: rgba(0,0,0,0.6);
+            padding: 5px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+<div id="info">
+    🔫 جنگنده قضایی | مرحله: <span id="level">1</span> / 100 &nbsp;|&nbsp;
+    ⭐ امتیاز: <span id="score">0</span> &nbsp;|&nbsp;
+    🛡️ جان: <span id="health">5</span>
+</div>
+<div id="controls">
+    🖱️ حرکت با ماوس &nbsp;&nbsp;|&nbsp;&nbsp; 🔫 کلیک چپ: شلیک
+</div>
+<canvas id="gameCanvas" width="900" height="650"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // ========== تنظیمات بازی ==========
+    let player = {
+        x: canvas.width/2,
+        y: canvas.height - 60,
+        radius: 16,
+        health: 5,
+        shootCooldown: 0
+    };
+    
+    let bullets = [];
+    let enemies = [];
+    let explosions = [];
+    
+    let currentLevel = 1;
+    let score = 0;
+    let enemiesToSpawn = 8;
+    let enemiesKilled = 0;
+    let gameOver = false;
+    let gameWin = false;
+    
+    // وضعیت باس (ایون)
+    let bossActive = false;
+    let boss = {
+        x: canvas.width/2,
+        y: 80,
+        radius: 40,
+        health: 150,
+        maxHealth: 150,
+        shootTimer: 0
+    };
+    
+    // ========== کنترل ماوس ==========
+    let mouseX = player.x, mouseY = player.y;
+    canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        let mx = e.clientX - rect.left;
+        let my = e.clientY - rect.top;
+        mx = Math.min(Math.max(mx, player.radius), canvas.width - player.radius);
+        my = Math.min(Math.max(my, player.radius), canvas.height - player.radius);
+        mouseX = mx;
+        mouseY = my;
+    });
+    
+    // شلیک با کلیک
+    canvas.addEventListener('mousedown', (e) => {
+        if(e.button === 0 && !gameOver && !gameWin) shoot();
+    });
+    
+    function shoot() {
+        if(player.shootCooldown > 0) return;
+        bullets.push({
+            x: player.x,
+            y: player.y - 10,
+            radius: 4,
+            vy: -7
+        });
+        player.shootCooldown = 10;
+    }
+    
+    // ========== تولید دشمن (از بالا، حرکت به پایین) ==========
+    function spawnEnemy() {
+        let x = 30 + Math.random() * (canvas.width - 60);
+        let y = -20;
+        let speedY = 1.5 + Math.random() * 2;
+        let speedX = (Math.random() - 0.5) * 1.2;
+        enemies.push({
+            x: x, y: y, radius: 14,
+            health: 1,
+            vx: speedX,
+            vy: speedY
+        });
+    }
+    
+    function spawnWave() {
+        let count = 5 + Math.floor(currentLevel / 8);
+        if(count > 15) count = 15;
+        for(let i = 0; i < count; i++) {
+            spawnEnemy();
+        }
+    }
+    
+    // ========== شروع باس فایت (ایون) ==========
+    function startBossFight() {
+        bossActive = true;
+        enemies = [];
+        boss = {
+            x: canvas.width/2,
+            y: 70,
+            radius: 45,
+            health: 200 + Math.floor(currentLevel / 2),
+            maxHealth: 200 + Math.floor(currentLevel / 2),
+            shootTimer: 0
+        };
+    }
+    
+    // ========== مرحله بعد ==========
+    function nextLevel() {
+        if(currentLevel >= 100) {
+            gameWin = true;
+            return;
+        }
+        currentLevel++;
+        enemiesKilled = 0;
+        enemies = [];
+        bossActive = false;
+        
+        if(currentLevel === 100) {
+            startBossFight();
+        } else {
+            spawnWave();
+        }
+        updateUI();
+    }
+    
+    // ========== منطق بازی ==========
+    function updateGame() {
+        if(gameOver || gameWin) return;
+        
+        // حرکت بازیکن
+        player.x = mouseX;
+        player.y = mouseY;
+        if(player.shootCooldown > 0) player.shootCooldown--;
+        
+        // حرکت گلوله‌ها
+        for(let i = 0; i < bullets.length; i++) {
+            bullets[i].y += bullets[i].vy;
+            if(bullets[i].y + bullets[i].radius < 0 || bullets[i].y - bullets[i].radius > canvas.height) {
+                bullets.splice(i,1);
+                i--;
+            }
+        }
+        
+        if(!bossActive) {
+            // حرکت دشمنان به سمت پایین
+            for(let i = 0; i < enemies.length; i++) {
+                let e = enemies[i];
+                e.x += e.vx;
+                e.y += e.vy;
+                
+                // حذف دشمن اگر از پایین صفحه رد شد
+                if(e.y + e.radius > canvas.height + 50) {
+                    enemies.splice(i,1);
+                    i--;
+                    continue;
+                }
+                
+                // برخورد گلوله با دشمن
+                for(let j = 0; j < bullets.length; j++) {
+                    let b = bullets[j];
+                    if(Math.hypot(b.x - e.x, b.y - e.y) < b.radius + e.radius) {
+                        bullets.splice(j,1);
+                        e.health--;
+                        if(e.health <= 0) {
+                            explosions.push({x: e.x, y: e.y, life: 10});
+                            enemies.splice(i,1);
+                            i--;
+                            score += 10;
+                            enemiesKilled++;
+                            updateUI();
+                            
+                            if(enemiesKilled >= enemiesToSpawn && currentLevel < 100) {
+                                nextLevel();
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        } else {
+            // ========== باس (ایون) ==========
+            if(boss.health > 0) {
+                boss.shootTimer--;
+                if(boss.shootTimer <= 0) {
+                    // شلیک دایره‌ای به سمت بازیکن
+                    for(let i = 0; i < 8; i++) {
+                        let angle = Math.atan2(player.y - boss.y, player.x - boss.x) + (Math.random() - 0.5) * 1.5;
+                        let speed = 4;
+                        // ذخیره گلوله دشمن برای برخورد با بازیکن (در آرایه جداگانه)
+                        if(!window.enemyBullets) window.enemyBullets = [];
+                        window.enemyBullets.push({
+                            x: boss.x, y: boss.y + 10,
+                            radius: 6,
+                            vx: Math.cos(angle) * speed,
+                            vy: Math.sin(angle) * speed
+                        });
+                    }
+                    boss.shootTimer = 35;
+                }
+                
+                // برخورد گلوله بازیکن با باس
+                for(let j = 0; j < bullets.length; j++) {
+                    let b = bullets[j];
+                    if(Math.hypot(b.x - boss.x, b.y - boss.y) < b.radius + boss.radius) {
+                        bullets.splice(j,1);
+                        boss.health -= 6;
+                        score += 20;
+                        updateUI();
+                        if(boss.health <= 0) {
+                            explosions.push({x: boss.x, y: boss.y, life: 40});
+                            bossActive = false;
+                            score += 500;
+                            if(currentLevel === 100) {
+                                gameWin = true;
+                            } else {
+                                nextLevel();
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        
+        // ========== برخورد گلوله‌های دشمن با بازیکن ==========
+        if(window.enemyBullets) {
+            for(let i = 0; i < window.enemyBullets.length; i++) {
+                let eb = window.enemyBullets[i];
+                eb.x += eb.vx;
+                eb.y += eb.vy;
+                if(eb.x + eb.radius < 0 || eb.x - eb.radius > canvas.width || eb.y + eb.radius < 0 || eb.y - eb.radius > canvas.height) {
+                    window.enemyBullets.splice(i,1);
+                    i--;
+                    continue;
+                }
+                if(Math.hypot(eb.x - player.x, eb.y - player.y) < eb.radius + player.radius) {
+                    window.enemyBullets.splice(i,1);
+                    player.health--;
+                    updateUI();
+                    if(player.health <= 0) gameOver = true;
+                    i--;
+                }
+            }
+        }
+        
+        // برخورد مستقیم با دشمن (اگر به بازیکن برسند)
+        if(!bossActive) {
+            for(let i = 0; i < enemies.length; i++) {
+                let e = enemies[i];
+                if(Math.hypot(player.x - e.x, player.y - e.y) < player.radius + e.radius) {
+                    enemies.splice(i,1);
+                    player.health--;
+                    updateUI();
+                    if(player.health <= 0) gameOver = true;
+                    break;
+                }
+            }
+        } else {
+            if(bossActive && boss.health > 0 && Math.hypot(player.x - boss.x, player.y - boss.y) < player.radius + boss.radius) {
+                player.health -= 2;
+                updateUI();
+                if(player.health <= 0) gameOver = true;
+            }
+        }
+        
+        // بروزرسانی انفجارها
+        for(let i = 0; i < explosions.length; i++) {
+            explosions[i].life--;
+            if(explosions[i].life <= 0) explosions.splice(i,1);
+        }
+    }
+    
+    // ========== رسم بازی ==========
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // ستاره‌ها
+        ctx.fillStyle = "white";
+        for(let i = 0; i < 150; i++) {
+            ctx.fillRect((i * 311) % canvas.width, (i * 97) % canvas.height, 1, 1);
+        }
+        
+        // بازیکن (جنگنده قضایی)
+        ctx.shadowBlur = 6;
+        ctx.shadowColor = "#0ff";
+        ctx.fillStyle = "#2af";
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius - 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "white";
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y - 16);
+        ctx.lineTo(player.x - 10, player.y + 4);
+        ctx.lineTo(player.x - 4, player.y + 1);
+        ctx.lineTo(player.x - 4, player.y + 10);
+        ctx.lineTo(player.x, player.y + 6);
+        ctx.lineTo(player.x + 4, player.y + 10);
+        ctx.lineTo(player.x + 4, player.y + 1);
+        ctx.lineTo(player.x + 10, player.y + 4);
+        ctx.fill();
+        
+        // گلوله‌ها
+        for(let b of bullets) {
+            ctx.fillStyle = "yellow";
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.radius - 1, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        // دشمنان
+        for(let e of enemies) {
+            ctx.fillStyle = "#c44";
+            ctx.beginPath();
+            ctx.arc(e.x, e.y, e.radius - 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "black";
+            ctx.beginPath();
+            ctx.arc(e.x - 4, e.y - 3, 2, 0, Math.PI * 2);
+            ctx.arc(e.x + 4, e.y - 3, 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        // باس (ایون)
+        if(bossActive && boss.health > 0) {
+            ctx.shadowColor = "red";
+            ctx.fillStyle = "#a22";
+            ctx.beginPath();
+            ctx.arc(boss.x, boss.y, boss.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "black";
+            ctx.font = "bold 18px monospace";
+            ctx.fillText("👾 ایون", boss.x - 35, boss.y - 25);
+            ctx.fillStyle = "white";
+            ctx.fillRect(boss.x - 70, boss.y - 50, 140, 14);
+            ctx.fillStyle = "lime";
+            ctx.fillRect(boss.x - 70, boss.y - 50, 140 * (boss.health / boss.maxHealth), 14);
+            
+            // چشم‌های ایون
+            ctx.fillStyle = "#f00";
+            ctx.beginPath();
+            ctx.arc(boss.x - 15, boss.y - 5, 6, 0, Math.PI * 2);
+            ctx.arc(boss.x + 15, boss.y - 5, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#000";
+            ctx.beginPath();
+            ctx.arc(boss.x - 15, boss.y - 7, 3, 0, Math.PI * 2);
+            ctx.arc(boss.x + 15, boss.y - 7, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        // گلوله‌های دشمن
+        if(window.enemyBullets) {
+            for(let eb of window.enemyBullets) {
+                ctx.fillStyle = "#f66";
+                ctx.beginPath();
+                ctx.arc(eb.x, eb.y, eb.radius - 2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        
+        // انفجار
+        for(let ex of explosions) {
+            ctx.fillStyle = `rgba(255, ${100 - ex.life * 5}, 0, 0.8)`;
+            ctx.beginPath();
+            ctx.arc(ex.x, ex.y, 8 + ex.life / 2, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        // پیام پایان
+        if(gameOver) {
+            ctx.font = "bold 40px monospace";
+            ctx.fillStyle = "red";
+            ctx.fillText("GAME OVER", canvas.width / 2 - 120, canvas.height / 2);
+            ctx.font = "16px monospace";
+            ctx.fillStyle = "white";
+            ctx.fillText("Refresh page to restart", canvas.width / 2 - 110, canvas.height / 2 + 50);
+        }
+        if(gameWin) {
+            ctx.font = "bold 34px monospace";
+            ctx.fillStyle = "gold";
+            ctx.fillText("★ ایون نابود شد! ★", canvas.width / 2 - 160, canvas.height / 2);
+            ctx.font = "18px monospace";
+            ctx.fillStyle = "#0ff";
+            ctx.fillText("عدالت در کهکشان برقرار گردید", canvas.width / 2 - 150, canvas.height / 2 + 50);
+        }
+        
+        ctx.shadowBlur = 0;
+    }
+    
+    function updateUI() {
+        document.getElementById('level').innerText = currentLevel;
+        document.getElementById('score').innerText = score;
+        document.getElementById('health').innerText = player.health;
+    }
+    
+    // ========== راه‌اندازی اولیه ==========
+    function init() {
+        window.enemyBullets = [];
+        spawnWave();
+        updateUI();
+        setInterval(() => {
+            if(!gameOver && !gameWin && !bossActive && enemies.length < 6 && currentLevel < 100 && enemiesKilled < enemiesToSpawn) {
+                spawnEnemy();
+            }
+        }, 2000);
+        function gameLoop() {
+            updateGame();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        gameLoop();
+    }
+    
+    init();
+</script>
+</body>
+</html>
